@@ -1,0 +1,380 @@
+{
+  "name": "Scientific Literature Monitoring",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "credentials": {},
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Ejecución semanal cada lunes a las 9:00 AM"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.semanticscholar.org/graph/v1/paper/search",
+        "authentication": "none",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.topic || 'machine learning' }}"
+            },
+            {
+              "name": "fields",
+              "value": "title,authors,year,abstract,url,doi,venue,publicationTypes"
+            },
+            {
+              "name": "year",
+              "value": "={{ new Date().getFullYear() }}"
+            },
+            {
+              "name": "limit",
+              "value": "25"
+            },
+            {
+              "name": "openAccessPdf",
+              "value": ""
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n-research-bot/1.0"
+            }
+          ]
+        },
+        "timeout": 30000
+      },
+      "id": "semantic-scholar-api",
+      "name": "Semantic Scholar API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "credentials": {},
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Búsqueda en Semantic Scholar API"
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split-in-batches",
+      "name": "Split Articles",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "credentials": {},
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Procesa cada artículo individualmente"
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "prompt": "Evalúa la relevancia del siguiente artículo para investigación sobre '{{ $node('Semantic Scholar API').json.topic || 'machine learning' }}'.\n\nINFORMACIÓN DEL ARTÍCULO:\nTítulo: {{ $json.data[0].title }}\nAño: {{ $json.data[0].year }}\nResumen: {{ $json.data[0].abstract || 'No disponible' }}\nAutores: {{ $json.data[0].authors.map(author => author.name).join(', ') }}\n\nINSTRUCCIONES:\n1. Responde EXACTAMENTE 'Sí' si es altamente relevante para el tema, 'No' si no lo es\n2. Proporciona un resumen breve (máximo 100 palabras)\n3. Extrae los 3 hallazgos o conclusiones más destacados\n\nFORMATO DE RESPUESTA OBLIGATORIO:\n- Relevante: [Sí/No]\n- Resumen: [texto breve aquí]\n- Hallazgos clave:\n1. [primer hallazgo]\n2. [segundo hallazgo]\n3. [tercer hallazgo]",
+        "options": {
+          "temperature": 0.1,
+          "maxTokens": 500
+        }
+      },
+      "id": "openai-evaluation",
+      "name": "AI Relevance Evaluation",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 3,
+      "position": [900, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api-credential"
+        }
+      },
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Evalúa relevancia usando GPT-4"
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "papers",
+        "data": {
+          "title": "={{ $json.data[0].title }}",
+          "authors": "={{ $json.data[0].authors }}",
+          "publication_year": "={{ $json.data[0].year }}",
+          "doi": "={{ $json.data[0].doi }}",
+          "url": "={{ $json.data[0].url }}",
+          "abstract": "={{ $json.data[0].abstract }}",
+          "venue": "={{ $json.data[0].venue }}",
+          "relevant": "={{ $node('AI Relevance Evaluation').json.answer.split('Relevante: ')[1]?.split('\\n')[0] }}",
+          "summary": "={{ $node('AI Relevance Evaluation').json.answer.split('Resumen: ')[1]?.split('\\n')[0] }}",
+          "key_findings": "={{ $node('AI Relevance Evaluation').json.answer.split('Hallazgos clave:')[1] }}",
+          "processed_at": "={{ new Date().toISOString() }}"
+        },
+        "additionalFields": {},
+        "returnFields": ["id", "title", "relevant"]
+      },
+      "id": "supabase-storage",
+      "name": "Supabase Storage",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1120, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-credential"
+        }
+      },
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Almacena resultados en Supabase"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "relevant-check",
+              "leftValue": "={{ $json.relevant }}",
+              "rightValue": "Sí",
+              "operator": {
+                "type": "string",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "relevance-filter",
+      "name": "Filter Relevant Papers",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 300],
+      "credentials": {},
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Filtra solo artículos relevantes"
+    },
+    {
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "={{ '📚 *Nuevo Artículo Relevante Detectado*\\n' + 'Título: ' + $json.title + '\\n' + 'Resumen: ' + ($json.summary || 'No disponible') + '\\n' + 'Hallazgos: ' + ($json.key_findings || 'No disponibles') + '\\n' + 'DOI: ' + ($json.doi || 'No disponible') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "slack-notification",
+      "name": "Slack Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 200],
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "slack-webhook-credential"
+        }
+      },
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Envía alerta a Slack para artículos relevantes"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.zotero.org/users/{{ $env.ZOTERO_USER_ID }}/items",
+        "authentication": "predefinedCredentialType",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Zotero-API-Key",
+              "value": "={{ $env.ZOTERO_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "itemType",
+              "value": "journalArticle"
+            },
+            {
+              "name": "title",
+              "value": "={{ $json.title }}"
+            },
+            {
+              "name": "creators",
+              "value": "={{ $json.authors.map(author => ({ creatorType: 'author', name: author.name })) }}"
+            },
+            {
+              "name": "abstractNote",
+              "value": "={{ $json.abstract }}"
+            },
+            {
+              "name": "publicationTitle",
+              "value": "={{ $json.venue }}"
+            },
+            {
+              "name": "date",
+              "value": "={{ $json.publication_year }}"
+            },
+            {
+              "name": "DOI",
+              "value": "={{ $json.doi }}"
+            },
+            {
+              "name": "url",
+              "value": "={{ $json.url }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "zotero-integration",
+      "name": "Zotero Integration",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 400],
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "zotero-credential"
+        }
+      },
+      "disabled": false,
+      "continueOnFail": false,
+      "alwaysOutputData": false,
+      "options": {},
+      "notes": "Envía artículo a Zotero"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Semantic Scholar API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Semantic Scholar API": {
+      "main": [
+        [
+          {
+            "node": "Split Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Articles": {
+      "main": [
+        [
+          {
+            "node": "AI Relevance Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Relevance Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Supabase Storage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Storage": {
+      "main": [
+        [
+          {
+            "node": "Filter Relevant Papers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Relevant Papers": {
+      "main": [
+        [
+          {
+            "node": "Slack Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Zotero Integration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2024-01-15T10:00:00.000Z",
+  "versionId": "1"
+}

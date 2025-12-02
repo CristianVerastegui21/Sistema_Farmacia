@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: farmacia-postgres
+    environment:
+      POSTGRES_DB: farmacia_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: Farmacia2025@
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+
+  n8n:
+    image: n8nio/n8n
+    container_name: farmacia-n8n
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=farmacia_db
+      - DB_POSTGRESDB_USER=postgres
+      - DB_POSTGRESDB_PASSWORD=Farmacia2025@
+      - N8N_BASIC_AUTH_ACTIVE=false
+    ports:
+      - "5678:5678"
+    depends_on:
+      - postgres
+
+volumes:
+  pgdata: {}
